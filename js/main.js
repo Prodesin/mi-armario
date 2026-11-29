@@ -6,11 +6,13 @@ import { estado, prendaVacia, deseoVacio } from './db.js';
 import { coincideTexto, buscaParecidas } from './buscar.js';
 import { generaVinted, ESTADOS_VINTED, etiquetaEstado } from './vinted.js';
 import { exportar, analizar, aplicar, nombreCopia } from './backup.js';
+import { tabProbador } from './probador.js';
+import { parseFragmentoMedidas } from './medidas.js';
 
 const ESTADOS = { uso: 'En uso', venta: 'Para vender', vendida: 'Vendida' };
 const MARCAS_SUG = ['Momotaro', 'Carhartt WIP', 'Patagonia', 'orSlow'];
 const UBIC_SUG = ['Armario dormitorio', 'Cajón', 'Trastero'];
-const TABS = [['armario', 'Armario', 'armario'], ['lotengo', '¿Lo tengo?', 'lupa'], ['vender', 'Vender', 'etiqueta'], ['quiero', 'Quiero', 'corazon'], ['mas', 'Más', 'mas']];
+const TABS = [['armario', 'Armario', 'armario'], ['probador', 'Probador', 'persona'], ['lotengo', '¿Lo tengo?', 'lupa'], ['vender', 'Vender', 'etiqueta'], ['quiero', 'Quiero', 'corazon'], ['mas', 'Más', 'mas']];
 const APPS = [['Mi entrenador', 'Fuerza, caminata y nutrición', 'https://prodesin.github.io/mi-entrenador/'], ['Mi menú', 'Menús y compra', 'https://prodesin.github.io/mi-menu/'], ['Mi tensión', 'Registro de tensión arterial', 'https://prodesin.github.io/mi-tension/']];
 
 const $svg = (k, cls) => h('span', { class: cls || 'ico', 'aria-hidden': 'true', html: ICO[k] });
@@ -252,7 +254,10 @@ async function abrePrenda(prenda, op = {}) {
   };
   const borra = async () => {
     if (!(await confirmar('¿Borrar esta prenda?', `Se borrará «${titulo(orig)}» con sus fotos. No se puede deshacer.`, 'Borrar', true))) return;
-    estado.prendas = estado.prendas.filter((p) => p.id !== orig.id); await DB.borraFotos(orig.fotos); DB.guardar(); refresca();
+    estado.prendas = estado.prendas.filter((p) => p.id !== orig.id); await DB.borraFotos(orig.fotos);
+    if (estado.probador.recortes[orig.id]) { delete estado.probador.recortes[orig.id]; await DB.borraRecortes([orig.id]); }
+    estado.probador.looks.forEach((l) => { l.items = l.items.filter((i) => i.prendaId !== orig.id); });
+    DB.guardar(); refresca();
     await cierraPanel(true); toast('Prenda borrada');
   };
   const pie = [
@@ -512,7 +517,7 @@ function tabMas() {
     try {
       const c = analizar(await f.text());
       const ids = new Set(estado.prendas.map((p) => p.id)); const nuevas = c.prendas.filter((p) => !ids.has(p.id)).length;
-      const modo = await dialogo({ titulo: 'Importar copia', cuerpo: h('div', null, h('p', null, `La copia${c.fecha ? ' del ' + fecha(c.fecha.slice(0, 10)) : ''} tiene ${plural(c.prendas.length, 'prenda', 'prendas')}, ${plural(c.fotos.length, 'foto', 'fotos')} y ${plural(c.deseos.length, 'deseo', 'deseos')}.`),
+      const modo = await dialogo({ titulo: 'Importar copia', cuerpo: h('div', null, h('p', null, `La copia${c.fecha ? ' del ' + fecha(c.fecha.slice(0, 10)) : ''} tiene ${plural(c.prendas.length, 'prenda', 'prendas')}, ${plural(c.fotos.length, 'foto', 'fotos')} y ${plural(c.deseos.length, 'deseo', 'deseos')}${c.probador ? `; del probador, ${plural(c.cuerpo.length, 'foto tuya', 'fotos tuyas')} y ${plural(c.probador.looks.length, 'look', 'looks')}` : ''}.`),
         h('p', { class: 'hint' }, `Fusionar añade las ${nuevas} prendas que no tienes. Reemplazar borra lo que hay ahora (${plural(estado.prendas.length, 'prenda', 'prendas')}) y deja solo lo de la copia.`)),
         botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Fusionar', valor: 'fusionar', clase: 'btn--soft' }, { texto: 'Reemplazar', valor: 'reemplazar', clase: 'btn--danger' }] });
       if (!modo) return;
@@ -528,7 +533,7 @@ function tabMas() {
   const apps = h('div', { class: 'card' }, h('h2', null, 'Apps hermanas'), APPS.map(([n, s, u]) => h('a', { class: 'link-row', href: u, target: '_blank', rel: 'noopener' }, h('span', null, n, h('small', null, s)), h('i', { 'aria-hidden': 'true' }, '›'))));
   const priv = h('div', { class: 'card' }, h('h2', null, 'Privacidad'),
     h('p', { class: 'hint', style: 'font-size:15px' }, 'Lo que apuntas y tus fotos se guardan solo en este dispositivo. No hay cuentas, servidor, analítica ni rastreadores, y la app funciona sin conexión. Las dos prendas de ejemplo que trae de serie sí forman parte del código público de la app.'),
-    h('p', { class: 'hint', style: 'margin-top:8px' }, 'Versión de la app: mi-armario-v1.'));
+    h('p', { class: 'hint', style: 'margin-top:8px' }, 'Versión de la app: mi-armario-v2. Las fotos tuyas del probador, los recortes y tus medidas también se quedan solo en el móvil; el recorte de fondo se hace en el propio dispositivo.'));
   cont.append(h('h1', null, 'Más'), h('div', { class: 'mas' }, tallas, stats, copia, apps, priv));
   pintaTallas(); refrescos.push(pintaStats); sec.mas = cont; return cont;
 }
@@ -541,6 +546,7 @@ async function cambiaTab(id, enfoca = false) {
   tabActual = id;
   for (const [t] of TABS) { sec[t].hidden = t !== id; const b = tabbar.querySelector(`[data-tab="${t}"]`); b.setAttribute('aria-selected', String(t === id)); b.tabIndex = t === id ? 0 : -1; }
   window.scrollTo(0, 0);
+  if (id === 'probador' && sec.probador.alMostrar) sec.probador.alMostrar();
   if (enfoca && id === 'lotengo') setTimeout(() => document.getElementById('q-lotengo').focus(), 40);
 }
 tabbar.addEventListener('keydown', (e) => {
@@ -548,11 +554,29 @@ tabbar.addEventListener('keydown', (e) => {
   e.preventDefault(); const t = TABS[(i + n + TABS.length) % TABS.length][0]; cambiaTab(t).then(() => document.getElementById('tabbtn-' + t).focus());
 });
 
+/* Importación de una sola vez: la app abierta con «#medidas=…». El fragmento no llega al servidor; se borra de la URL siempre. */
+const ETQ_MEDIDA = { pecho: 'Pecho', cintura: 'Cintura', abdomen: 'Abdomen', cadera: 'Cadera', cuello: 'Cuello', hombros: 'Hombros (contorno)', altura: 'Altura', peso: 'Peso' };
+async function importaMedidasDeUrl() {
+  const r = parseFragmentoMedidas(location.hash); if (!r) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (r.error) { toast(r.error + ' No he guardado nada.', true); return; }
+  const m = { ...DB.medidasVacias(), ...r.medidas, fecha: r.medidas.fecha || todayISO() };
+  const previas = DB.MEDIDAS_CLAVES.some((k) => estado.probador.medidas[k] != null);
+  const filas = DB.MEDIDAS_CLAVES.filter((k) => m[k] != null).map((k) => h('li', null, h('span', null, ETQ_MEDIDA[k]), h('b', null, `${String(m[k]).replace('.', ',')} ${k === 'peso' ? 'kg' : 'cm'}`)));
+  const ok = await dialogo({ titulo: '¿Guardar estas medidas?', cuerpo: h('div', null,
+    h('ul', { class: 'medidas-lista' }, filas), h('p', { class: 'hint' }, `Medidas del ${fecha(m.fecha)}. Se guardan solo en este dispositivo.`),
+    previas ? h('p', { class: 'callout' }, 'Ya tienes medidas guardadas: se sustituirán por estas.') : null),
+    botones: [{ texto: 'Cancelar', valor: false }, { texto: 'Guardar', valor: true, clase: 'btn--primary' }] });
+  if (ok !== true) return;
+  estado.probador.medidas = m; DB.guardar(); toast('Medidas guardadas');
+}
+
 /* ======================= Arranque ======================= */
 async function arranque() {
   DB.cargar();
   await DB.precargaMinis();
-  const areas = h('main', { class: 'areas' }, tabArmario(), tabLoTengo(), tabVender(), tabQuiero(), tabMas());
+  await importaMedidasDeUrl();
+  const areas = h('main', { class: 'areas' }, tabArmario(), (sec.probador = tabProbador({ titulo, miniatura, registra: (f) => refrescos.push(f), $svg, refresca })), tabLoTengo(), tabVender(), tabQuiero(), tabMas());
   document.getElementById('app').append(areas, tabbar, panel);
   refresca(); cambiaTab('armario');
   DB.pideAlmacenamiento();

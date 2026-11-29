@@ -2,7 +2,7 @@
 import { uid } from './util.js';
 
 export const KEY = 'mi-armario:v1';
-export const SCHEMA = 1;
+export const SCHEMA = 2; // 2: añade el probador (fotos de cuerpo, recortes, looks, medidas). La clave de localStorage sigue siendo v1: los datos antiguos se leen igual.
 
 /* ---- Precarga (datos públicos del repo). Se aplican una vez; si se borran, no reaparecen (meta.sembrados). ---- */
 const PRECARGA = [
@@ -17,8 +17,16 @@ const TALLAS = () => [
   { id: 'calzado', nombre: 'Calzado', valor: '10,5 US', nota: '', tipos: ['calzado'] },
 ];
 
+/* Medidas en plano de una prenda (cm): parte de arriba → sisa (a sisa), largo, hombros, manga; pantalón → cintura, tiro, entrepierna, bajo. */
+export const PLANO_CLAVES = ['sisa', 'largo', 'hombros', 'manga', 'cintura', 'tiro', 'entrepierna', 'bajo'];
+export const planoVacio = () => Object.fromEntries(PLANO_CLAVES.map((k) => [k, null]));
+export const MEDIDAS_CLAVES = ['pecho', 'cintura', 'abdomen', 'cadera', 'cuello', 'hombros', 'altura', 'peso'];
+/* Sin datos personales en el código: el perfil de medidas empieza vacío y lo rellena cada persona (a mano o con #medidas=… ). */
+export const medidasVacias = () => ({ fecha: '', ...Object.fromEntries(MEDIDAS_CLAVES.map((k) => [k, null])) });
+export const CAPAS = ['arriba', 'abajo', 'abrigo', 'calzado'];
+
 export function prendaVacia(o = {}) {
-  return { id: uid(), tipo: '', marca: '', modelo: '', ref: '', talla: '', color: '', material: '', ubicacion: '', precio: null, fecha: '',
+  return { id: uid(), plano: planoVacio(), referencia: false, tipo: '', marca: '', modelo: '', ref: '', talla: '', color: '', material: '', ubicacion: '', precio: null, fecha: '',
     tienda: '', notas: '', fotos: [], estado: 'uso', venta: { precio: null, estadoVinted: 'muy bueno', medidas: '', motivo: '', precioFinal: null, fecha: '' },
     creado: Date.now(), ...o };
 }
@@ -37,18 +45,46 @@ export function limpiaPrenda(p) {
     notas: str(p.notas, 2000), fotos: Array.isArray(p.fotos) ? p.fotos.filter((x) => typeof x === 'string').slice(0, 20) : [],
     estado: ['uso', 'venta', 'vendida'].includes(p.estado) ? p.estado : 'uso',
     venta: { precio: num(v.precio), estadoVinted: str(v.estadoVinted, 40) || 'muy bueno', medidas: str(v.medidas, 600), motivo: str(v.motivo, 400), precioFinal: num(v.precioFinal), fecha: iso(v.fecha) },
-    creado: Number.isFinite(p.creado) ? p.creado : Date.now() };
+    creado: Number.isFinite(p.creado) ? p.creado : Date.now(),
+    plano: limpiaPlano(p.plano), referencia: p.referencia === true };
+}
+export function limpiaPlano(o) {
+  const r = planoVacio(); if (o && typeof o === 'object') for (const k of PLANO_CLAVES) r[k] = num(o[k]); return r;
 }
 export function limpiaDeseo(p) {
   return { id: str(p.id, 60) || uid(), tipo: str(p.tipo, 60), marca: str(p.marca, 80), modelo: str(p.modelo, 160), talla: str(p.talla, 30), color: str(p.color, 60),
     precio: num(p.precio), enlace: str(p.enlace, 600), tienda: str(p.tienda, 80), notas: str(p.notas, 2000),
     prioridad: [1, 2, 3].includes(p.prioridad) ? p.prioridad : 2, creado: Number.isFinite(p.creado) ? p.creado : Date.now() };
 }
+const n01 = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+export function limpiaItem(i) {
+  if (!i || typeof i !== 'object' || typeof i.prendaId !== 'string') return null;
+  return { prendaId: str(i.prendaId, 60), capa: CAPAS.includes(i.capa) ? i.capa : 'arriba', x: n01(i.x, -1, 2, .5), y: n01(i.y, -1, 2, .5), w: n01(i.w, .02, 3, .3), r: n01(i.r, -7, 7, 0) };
+}
+export function limpiaLook(l) {
+  if (!l || typeof l !== 'object') return null;
+  return { id: str(l.id, 60) || uid(), nombre: str(l.nombre, 80) || 'Look', foto: str(l.foto, 60), items: (Array.isArray(l.items) ? l.items : []).map(limpiaItem).filter(Boolean).slice(0, 12), creado: Number.isFinite(l.creado) ? l.creado : Date.now() };
+}
+const limpiaCal = (c) => (c && typeof c === 'object' && Number.isFinite(c.y0) && Number.isFinite(c.y1) && Math.abs(c.y1 - c.y0) > 0.05 ? { y0: n01(c.y0, 0, 1, 0), y1: n01(c.y1, 0, 1, 1) } : null);
+export function limpiaProbador(p) {
+  const r = probadorVacio(); if (!p || typeof p !== 'object') return r;
+  r.fotos = (Array.isArray(p.fotos) ? p.fotos : []).filter((f) => f && typeof f.id === 'string').slice(0, 30).map((f) => ({ id: str(f.id, 60), nombre: str(f.nombre, 60), cal: limpiaCal(f.cal), creado: Number.isFinite(f.creado) ? f.creado : Date.now() }));
+  r.fotoActiva = r.fotos.some((f) => f.id === p.fotoActiva) ? p.fotoActiva : (r.fotos[0] ? r.fotos[0].id : '');
+  if (p.recortes && typeof p.recortes === 'object') for (const [k, v] of Object.entries(p.recortes)) if (v && typeof v === 'object') r.recortes[str(k, 60)] = { foto: str(v.foto, 60), v: Number.isFinite(v.v) ? v.v : 0, bx: n01(v.bx, 0, 5000, 0), by: n01(v.by, 0, 5000, 0), bw: n01(v.bw, 1, 5000, 1), bh: n01(v.bh, 1, 5000, 1), W: n01(v.W, 1, 5000, 1), H: n01(v.H, 1, 5000, 1) };
+  r.looks = (Array.isArray(p.looks) ? p.looks : []).map(limpiaLook).filter(Boolean).slice(0, 200);
+  if (p.borrador && typeof p.borrador === 'object') { const b = limpiaLook({ ...p.borrador, nombre: 'borrador' }); r.borrador = { foto: b.foto, items: b.items, lookId: str(p.borrador.lookId, 60) }; }
+  if (p.medidas && typeof p.medidas === 'object') for (const k of Object.keys(r.medidas)) if (k !== 'fecha') { const v = num(p.medidas[k]); if (v != null) r.medidas[k] = v; } else r.medidas.fecha = iso(p.medidas.fecha) || r.medidas.fecha;
+  r.comprobaciones = (Array.isArray(p.comprobaciones) ? p.comprobaciones : []).filter((c) => c && typeof c === 'object').slice(0, 200).map((c) => ({
+    id: str(c.id, 60) || uid(), fecha: iso(c.fecha), nombre: str(c.nombre, 120), tipo: str(c.tipo, 40), medidas: limpiaPlano(c.medidas), contornoPecho: num(c.contornoPecho), contornoCintura: num(c.contornoCintura),
+    veredicto: str(c.veredicto, 60), motivo: str(c.motivo, 300), referencia: str(c.referencia, 120) }));
+  return r;
+}
+export const probadorVacio = () => ({ fotos: [], fotoActiva: '', recortes: {}, looks: [], borrador: null, medidas: medidasVacias(), comprobaciones: [] });
 export function limpiaTalla(t) {
   return { id: str(t.id, 60) || uid(), nombre: str(t.nombre, 60), valor: str(t.valor, 30), nota: str(t.nota, 200), tipos: Array.isArray(t.tipos) ? t.tipos.map((x) => str(x, 40)).slice(0, 30) : [] };
 }
 
-export const estado = { schema: SCHEMA, prendas: [], deseos: [], tallas: TALLAS(), sembrados: [] };
+export const estado = { schema: SCHEMA, prendas: [], deseos: [], tallas: TALLAS(), sembrados: [], probador: probadorVacio() };
 export let guardadoOk = true;
 
 export function cargar() {
@@ -59,6 +95,7 @@ export function cargar() {
     estado.deseos = (raw.deseos || []).map(limpiaDeseo);
     estado.tallas = Array.isArray(raw.tallas) && raw.tallas.length ? raw.tallas.map(limpiaTalla) : TALLAS();
     estado.sembrados = Array.isArray(raw.sembrados) ? raw.sembrados.filter((x) => typeof x === 'string') : [];
+    estado.probador = limpiaProbador(raw.probador);
   }
   for (const p of PRECARGA) {
     if (estado.sembrados.includes(p.id)) continue;
@@ -68,7 +105,7 @@ export function cargar() {
   guardar();
 }
 export function guardar() {
-  try { localStorage.setItem(KEY, JSON.stringify(estado)); guardadoOk = true; } catch { guardadoOk = false; }
+  try { estado.schema = SCHEMA; localStorage.setItem(KEY, JSON.stringify(estado)); guardadoOk = true; } catch { guardadoOk = false; }
   return guardadoOk;
 }
 
@@ -76,8 +113,11 @@ export function guardar() {
 let dbp;
 function abre() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const rq = indexedDB.open('mi-armario', 1);
-    rq.onupgradeneeded = () => { rq.result.createObjectStore('fotos', { keyPath: 'id' }); rq.result.createObjectStore('minis', { keyPath: 'id' }); };
+    const rq = indexedDB.open('mi-armario', 2);
+    rq.onupgradeneeded = () => {
+      const db = rq.result;
+      for (const n of ['fotos', 'minis', 'cuerpo', 'recortes']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: 'id' }); // v2: cuerpo (fotos tuyas) y recortes (PNG con transparencia)
+    };
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => rej(rq.error);
   });
@@ -166,4 +206,26 @@ export function talla(tipo) {
   const n = norm(t);
   return estado.tallas.find((x) => x.valor && x.tipos.some((y) => norm(y) === n))
     || estado.tallas.find((x) => x.valor && norm(x.nombre).includes(n.replace(/s$/, ''))) || null;
+}
+
+/* ---- Probador: fotos de cuerpo y recortes de prendas (IndexedDB, solo en el dispositivo) ---- */
+const bin = async (store, id, blob) => { const buf = await aBuf(blob); await tx([store], 'readwrite', (t) => { t.objectStore(store).put({ id, buf, type: blob.type || 'image/jpeg' }); }); };
+const lee = async (store, id) => { const r = await tx([store], 'readonly', (t) => req2p(t.objectStore(store).get(id))); return r ? new Blob([r.buf], { type: r.type }) : null; };
+const quita = (store, ids) => (ids.length ? tx([store], 'readwrite', (t) => { for (const id of ids) t.objectStore(store).delete(id); }) : Promise.resolve());
+export const guardaCuerpo = (id, blob) => bin('cuerpo', id, blob);
+export const blobCuerpo = (id) => lee('cuerpo', id);
+export const borraCuerpo = (ids) => quita('cuerpo', ids);
+export const guardaRecorteBin = (id, blob) => bin('recortes', id, blob);
+export const blobRecorte = (id) => lee('recortes', id);
+export const borraRecortes = (ids) => quita('recortes', ids);
+export const todosProbador = () => tx(['cuerpo', 'recortes'], 'readonly', async (t) => ({ cuerpo: await req2p(t.objectStore('cuerpo').getAll()), recortes: await req2p(t.objectStore('recortes').getAll()) }));
+export const vaciaProbador = () => tx(['cuerpo', 'recortes'], 'readwrite', (t) => { t.objectStore('cuerpo').clear(); t.objectStore('recortes').clear(); });
+export const guardaProbadorCrudo = (cuerpo, recortes) => tx(['cuerpo', 'recortes'], 'readwrite', (t) => {
+  for (const r of cuerpo) t.objectStore('cuerpo').put({ id: r.id, buf: r.buf, type: r.type });
+  for (const r of recortes) t.objectStore('recortes').put({ id: r.id, buf: r.buf, type: r.type });
+});
+/** Reduce una foto de cuerpo entero a ≈1280 px (JPEG). */
+export async function reduceCuerpo(file) {
+  const { img, u } = await cargaImagen(file);
+  try { return await aJpeg(img, 1280, 0.85); } finally { URL.revokeObjectURL(u); }
 }

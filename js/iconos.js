@@ -11,6 +11,7 @@ export const ICO = {
   filtro: S('<path d="M4 6h16M7 12h10M10 18h4"/>'),
   copiar: S('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
   mas1: S('<path d="M12 5v14M5 12h14"/>'),
+  persona: S('<circle cx="12" cy="5.5" r="2.6"/><path d="M8 21v-6.2L6.2 10.6A1.8 1.8 0 0 1 7.9 8.2h8.2a1.8 1.8 0 0 1 1.7 2.4L16 14.8V21"/><path d="M12 11v10"/>'),
   camiseta: S('<path d="M8 3 3 6.5 5.5 10 8 8.5V21h8V8.5l2.5 1.5L21 6.5 16 3c-.6 1.6-2.2 2.5-4 2.5S8.6 4.6 8 3z"/>'),
   pantalon: S('<path d="M7 3h10l1.6 18h-5.2L12 9.5 10.6 21H5.4z"/><path d="M7.3 6.5h9.4"/>'),
   chaqueta: S('<path d="M9 3 4 6l-1 14h4.2l.8-8.5V21h8V11.5l.8 8.5H21L20 6l-5-3-3 3z"/><path d="M12 6v15"/>'),
