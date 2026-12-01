@@ -1,134 +1,58 @@
 #!/usr/bin/env python3
-"""Capturas de «Mi armario» en los 5 tamaños, claro/oscuro y todas las pestañas.
-Uso: /workspace/pwenv/bin/python tools/capturas.py [salida]   (por defecto /workspace/mi-armario-capturas/)
-Cada captura usa un perfil limpio (contexto nuevo: solo la precarga). Dentro del perfil temporal se crea una
-prenda de prueba con foto (imagen generada con PIL) para ver la cuadrícula con foto; no toca la app real.
-Incluye el Probador (montaje, looks, comparar y «¿Me vale?»), siempre en el perfil temporal. También comprueba que no haya errores de consola ni desbordes horizontales."""
-import io, os, subprocess, sys, time, socket, tempfile
-from PIL import Image, ImageDraw
+"""Capturas de «Mi armario» v3: 6 tamaños × claro/oscuro × pantallas, con perfil limpio (precarga + prendas de prueba creadas con PIL
+en el perfil temporal) y la búsqueda web contra un servidor mis-apps local con fuentes simuladas.
+Uso: /workspace/pwenv/bin/python tools/capturas.py [salida]  (por defecto /workspace/mi-armario-capturas/)"""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(__file__))
+from comun import *
 from playwright.sync_api import sync_playwright
 
-RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SALIDA = sys.argv[1] if len(sys.argv) > 1 else "/workspace/mi-armario-capturas"
-TAMANOS = {"duo-ext-vertical": (466, 678), "duo-ext-horizontal": (678, 466), "duo-int-apaisado": (951, 669),
-           "duo-int-vertical": (669, 951), "iphone-390": (390, 844)}
-# Medidas de EJEMPLO inventadas (no son de nadie); se cargan con el import por fragmento #medidas=…
-MEDIDAS_EJEMPLO = "fecha:2026-01-15,pecho:100,cintura:96,abdomen:94,cadera:98,cuello:39,hombros:112,altura:178,peso:80"
-PESTANAS = ["armario", "probador", "lotengo", "vender", "quiero", "mas"]
+os.makedirs(SALIDA, exist_ok=True)
+tmp = tempfile.mkdtemp(prefix="armario-cap-")
+PRENDAS = [("camiseta", (235, 235, 232), (62, 62, 66), "camiseta", "Momotaro", "Tee blanca"), ("camiseta", (22, 34, 72), (236, 236, 238), "jersey", "Prueba", "Jersey marino"),
+           ("pantalon", (22, 34, 72), (232, 232, 236), "vaquero", "Momotaro", "0705 vaquero"), ("pantalon", (214, 198, 168), (232, 232, 236), "chino", "Prueba", "Chino beige"),
+           ("abrigo", (100, 105, 45), (242, 238, 230), "cazadora", "Prueba", "Cazadora oliva"), ("calzado", (110, 70, 40), (232, 232, 236), "zapatillas", "Prueba", "Zapatillas marrones")]
+rutas = []
+for i, (t, c, f, *_r) in enumerate(PRENDAS):
+    rutas.append(guarda_prenda(os.path.join(tmp, f"p{i}.jpg"), t, c, f))
+PORT = puerto_libre(); ORIGEN = f"http://127.0.0.1:{PORT}"; URL = ORIGEN + "/index.html"
+sirve_estatico(RAIZ, PORT); URL_CASERO, cierra, _ = servidor_casero(ORIGEN)
+malos = []
 
-
-def puerto_libre(p=8781):
-    while True:
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", p)) != 0:
-                return p
-        p += 1
-
-
-def foto_prueba(ruta):
-    im = Image.new("RGB", (1600, 1200), (60, 90, 150)); d = ImageDraw.Draw(im)
-    for i in range(0, 1600, 80):
-        d.rectangle((i, 0, i + 40, 1200), fill=(70 + i % 120, 100, 160))
-    d.ellipse((500, 300, 1100, 900), fill=(230, 200, 90)); im.save(ruta, "JPEG")
-
-
-def fotos_probador(dir_):
-    """Imágenes sintéticas (PIL) para el probador: silueta de cuerpo entero y prendas de color sobre fondo liso."""
-    r = {}
-    im = Image.new("RGB", (800, 1400), (222, 226, 232)); d = ImageDraw.Draw(im)
-    d.ellipse((330, 90, 470, 250), fill=(222, 178, 150)); d.rectangle((365, 250, 435, 300), fill=(222, 178, 150))
-    d.rounded_rectangle((250, 300, 550, 780), 40, fill=(120, 130, 150)); d.rectangle((210, 310, 255, 700), fill=(120, 130, 150)); d.rectangle((545, 310, 590, 700), fill=(120, 130, 150))
-    d.rectangle((270, 780, 395, 1280), fill=(70, 80, 110)); d.rectangle((405, 780, 530, 1280), fill=(70, 80, 110)); r["cuerpo"] = os.path.join(dir_, "cuerpo.jpg"); im.save(r["cuerpo"])
-    im = Image.new("RGB", (1200, 1000), (235, 230, 215)); d = ImageDraw.Draw(im)
-    d.rectangle((350, 150, 850, 900), fill=(40, 70, 140)); d.rectangle((150, 170, 350, 700), fill=(40, 70, 140)); d.rectangle((850, 170, 1050, 700), fill=(40, 70, 140)); r["chaqueta"] = os.path.join(dir_, "chaqueta.jpg"); im.save(r["chaqueta"])
-    im = Image.new("RGB", (800, 1200), (245, 245, 245)); d = ImageDraw.Draw(im)
-    d.rectangle((200, 100, 600, 450), fill=(35, 35, 55)); d.rectangle((200, 450, 390, 1100), fill=(35, 35, 55)); d.rectangle((410, 450, 600, 1100), fill=(35, 35, 55)); r["pantalon"] = os.path.join(dir_, "pantalon.jpg"); im.save(r["pantalon"])
-    return r
-
-
-def prepara_probador(pg, f):
-    """En el perfil temporal: 2 prendas más, foto de cuerpo, 3 capas con fondo quitado y 2 looks guardados."""
-    for tipo, marca, ruta in (("pantalón", "Carhartt WIP", f["pantalon"]), ("chaqueta", "Patagonia", f["chaqueta"])):
-        pg.click("[data-tab=armario]"); pg.click("[data-accion=nueva]"); pg.fill("#panel input[list=dl-tipo]", tipo); pg.fill("#panel input[list=dl-marca]", marca)
-        pg.set_input_files("#panel input[type=file]", ruta); pg.wait_for_selector("#panel .foto img"); pg.click("#panel [data-accion=guardar]"); pg.wait_for_selector("#panel", state="hidden"); pg.wait_for_timeout(250)
-    pg.click("[data-tab=probador]"); pg.set_input_files("[data-input=cuerpo]", f["cuerpo"]); pg.wait_for_selector(".pb__foto"); pg.wait_for_function("document.querySelector('.pb__lienzo').width>50")
-    for capa in ("abajo", "arriba", "abrigo"):
-        pg.click(f"[data-capa={capa}] [data-prenda]:not([disabled])"); pg.wait_for_timeout(150)
-        if capa != "arriba":  # quita el fondo por color (rápido y sin red)
-            pg.click("[data-accion=quitar-fondo]"); pg.wait_for_selector(".editor__lienzo"); pg.click("[data-herr=color]"); pg.wait_for_timeout(400)
-            pg.click("[data-accion=guardar-recorte]"); pg.wait_for_selector(".editor", state="detached"); pg.wait_for_timeout(200)
-    def guarda(n):
-        pg.click("[data-accion=guardar-look]"); pg.fill("dialog input", n); pg.click("dialog button.btn--primary"); pg.wait_for_timeout(250)
-    guarda("Look de domingo"); pg.click("[data-accion=quitar-prenda]") if pg.locator("[data-accion=quitar-prenda]").count() else None
-    pg.click("[data-accion=vaciar]"); pg.click("[data-capa=abajo] [data-prenda]:not([disabled])"); pg.click("[data-capa=arriba] [data-prenda]:not([disabled])"); guarda("Camisa y pantalón")
-    pg.click("[data-accion=vaciar]")
-    for capa in ("abajo", "arriba", "abrigo"): pg.click(f"[data-capa={capa}] [data-prenda]:not([disabled])"); pg.wait_for_timeout(120)
-    pg.wait_for_timeout(400)
-
-
-def capturas_probador(pg, nombre, tema, salida, problemas, ancho):
-    def foto(sufijo):
-        d = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-        if d > 0: problemas.append(f"desborde {d}px en {nombre}-{tema}-{sufijo}")
-        pg.screenshot(path=os.path.join(salida, f"{nombre}-{tema}-{sufijo}.png"))
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)  # cierra la ficha que dejó abierta la captura anterior
-    pg.click("[data-tab=probador]"); pg.click("[data-sub=montaje]"); pg.wait_for_timeout(400); foto("probador")
-    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)"); pg.wait_for_timeout(200); foto("probador-prendas"); pg.evaluate("window.scrollTo(0,0)")
-    pg.click("[data-sub=looks]"); pg.wait_for_selector(".pl__look canvas"); pg.wait_for_timeout(400); foto("look")
-    pg.locator("[data-accion=elegir-look]").nth(0).click(); pg.locator("[data-accion=elegir-look]").nth(1).click(); pg.click("[data-accion=comparar]"); pg.wait_for_selector(".pl__cmp-img"); pg.wait_for_timeout(300); foto("comparar")
-    pg.click("[data-accion=cerrar-comparar]")
-    pg.click("[data-sub=mevale]"); pg.wait_for_timeout(200)
-    pg.select_option(".pm select[aria-label='Prenda del armario']", label="Patagonia Men's Classic Retro-X Fleece Jacket · XL"); pg.click("[data-accion=apuntar-medidas]")
-    for k, v in (("sisa", "61"), ("largo", "70"), ("hombros", "50"), ("manga", "66")): pg.fill(f"dialog [data-plano={k}]", v)
-    pg.check("dialog #chk-ref"); pg.click("dialog button.btn--primary"); pg.wait_for_timeout(250)
-    pg.select_option("[data-campo=tipo]", "chaqueta")
-    for k, v in (("sisa", "56"), ("largo", "68"), ("hombros", "48"), ("manga", "64")): pg.fill(f"[data-medida-nueva={k}]", v)
-    pg.wait_for_timeout(250); pg.locator(".pm__res").scroll_into_view_if_needed(); pg.evaluate("window.scrollBy(0,-120)"); pg.wait_for_timeout(200); foto("mevale")
-
-
-def main():
-    os.makedirs(SALIDA, exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix="armario-"); foto = os.path.join(tmp, "prueba.jpg"); foto_prueba(foto); fp = fotos_probador(tmp)
-    port = puerto_libre()
-    srv = subprocess.Popen([sys.executable if False else "python3", "-m", "http.server", str(port), "--bind", "127.0.0.1"], cwd=RAIZ, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1); problemas = []
-    try:
-        with sync_playwright() as pw:
-            br = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-            for tema in ("claro", "oscuro"):
-                for nombre, (w, h) in TAMANOS.items():
-                    ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, has_touch=True, color_scheme="dark" if tema == "oscuro" else "light", service_workers="block")
-                    pg = ctx.new_page(); errs = []
-                    pg.on("console", lambda m, e=errs: e.append(m.text) if m.type == "error" and not m.text.startswith("INFO:") else None)
-                    pg.on("pageerror", lambda x, e=errs: e.append(str(x)))
-                    pg.goto(f"http://127.0.0.1:{port}/index.html#medidas={MEDIDAS_EJEMPLO}"); pg.wait_for_selector("dialog[open]"); pg.click("dialog button:has-text('Guardar')"); pg.wait_for_selector(".tile")
-                    # prenda de prueba con foto, solo en este perfil temporal
-                    pg.click("[data-accion=nueva]"); pg.fill("#panel input[list=dl-tipo]", "camisa")
-                    pg.fill("#panel input[list=dl-marca]", "Momotaro"); pg.set_input_files("#panel input[type=file]", foto)
-                    pg.wait_for_selector("#panel .foto img"); pg.click("#panel [data-accion=guardar]"); pg.wait_for_selector("#panel", state="hidden"); pg.wait_for_selector(".toast:not(.is-show)", state="attached", timeout=6000)
-                    prepara_probador(pg, fp)
-                    for t in PESTANAS:
-                        pg.click(f"[data-tab={t}]"); pg.wait_for_timeout(350)
-                        if t == "lotengo":
-                            pg.fill("#q-lotengo", "pantalón pana negro"); pg.wait_for_timeout(200)
-                        ancho = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                        if ancho > 0: problemas.append(f"desborde {ancho}px en {nombre}-{tema}-{t}")
-                        pg.screenshot(path=os.path.join(SALIDA, f"{nombre}-{tema}-{t}.png"))
-                    # ficha abierta (maestro-detalle en el interior)
-                    pg.click("[data-tab=armario]"); pg.click(".tile >> nth=0"); pg.wait_for_timeout(350)
-                    if pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") > 0: problemas.append(f"desborde con ficha en {nombre}-{tema}")
-                    pg.screenshot(path=os.path.join(SALIDA, f"{nombre}-{tema}-ficha.png"))
-                    capturas_probador(pg, nombre, tema, SALIDA, problemas, w)
-                    errs = [x for x in errs if not x.startswith("INFO:")]
-                    if errs: problemas.append(f"errores de consola en {nombre}-{tema}: {errs[:3]}")
-                    ctx.close()
-            br.close()
-    finally:
-        srv.terminate()
-    print("\n".join(problemas) if problemas else "Sin errores de consola ni desbordes.")
-    print("Capturas en", SALIDA)
-    return 1 if problemas else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+with sync_playwright() as pw:
+    br = pw.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+    for nombre, (w, h) in TAMANOS.items():
+        for esq in ("light", "dark"):
+            ctx = br.new_context(viewport={"width": w, "height": h}, color_scheme=esq, service_workers="block"); pg = ctx.new_page(); errs = []
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "TensorFlow" not in m.text else None); pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.goto(URL); pg.wait_for_selector(".tile")
+            for r, (_t, _c, _f, tipo, marca, modelo) in zip(rutas, PRENDAS):
+                pg.click("[data-accion=nueva]"); pg.set_input_files("[data-accion=foto-input]", r); pg.wait_for_selector("#panel [data-zona=foto]:not([data-estado=sin-foto])", timeout=30000)
+                pg.fill("#panel input[list=dl-tipo]", tipo); pg.fill("#panel input[list=dl-marca]", marca); pg.fill("#panel input[placeholder='Nombre del modelo']", modelo)
+                pg.click("#panel [data-accion=guardar]"); pg.wait_for_selector("#panel", state="hidden")
+            def foto(pantalla):
+                pg.wait_for_function("!document.querySelector('.toast.is-show')", timeout=6000); pg.wait_for_timeout(350); pg.screenshot(path=f"{SALIDA}/v3-{nombre}-{esq}-{pantalla}.png")
+                if not pg.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"): malos.append(f"{nombre}-{esq}-{pantalla}")
+            pg.click("[data-tab=armario]"); pg.locator(".tile").last.scroll_into_view_if_needed(); pg.evaluate("window.scrollTo(0,0)"); foto("armario")
+            pg.click("[data-accion=filtros]"); foto("armario-filtros"); pg.click("[data-accion=filtros]")
+            pg.click(".tile[data-id]:has-text('Tee blanca')"); pg.wait_for_selector("#panel [data-zona=foto] img"); foto("ficha")
+            pg.click("#panel summary:has-text('Detalles')"); pg.click("#panel [data-accion=cerrar-panel]")
+            pg.click("[data-tab=conjuntos]"); pg.wait_for_selector("[data-sugerencia]"); foto("conjuntos")
+            pg.click("[data-sugerencia='0'] [data-accion=guardar-sug]"); pg.click("[data-accion=montar]"); pg.wait_for_selector("#panel .capa__p")
+            for capa in ("arriba", "abajo", "calzado"): pg.click(f"#panel [data-capa={capa}] .capa__p >> nth=0")
+            foto("conjunto-editor"); pg.click("#panel [data-accion=guardar-conjunto]"); pg.wait_for_selector("#panel", state="hidden")
+            pg.click("#tab-conjuntos .seg button[data-v=guardados]"); foto("conjuntos-guardados")
+            pg.click("[data-tab=calendario]"); pg.click(".dia.is-hoy"); pg.wait_for_selector("#panel .cjgrid .cj"); pg.click("#panel .cjgrid .cj >> nth=0"); pg.click("#panel [data-accion=guardar-dia]"); pg.wait_for_selector("#panel", state="hidden")
+            foto("calendario"); pg.click(".seg button[data-v=mes]"); foto("calendario-mes")
+            pg.click("[data-tab=mas]"); foto("mas")
+            pg.fill("[data-accion=servidor-url]", URL_CASERO); pg.press("[data-accion=servidor-url]", "Tab")
+            pg.click("[data-tab=armario]"); pg.click("[data-accion=nueva]"); foto("anadir")
+            pg.click("[data-accion=anadir-web]"); pg.fill("#q-web", "Carhartt WIP Newel Pant Corduroy Raven"); pg.press("#q-web", "Enter"); pg.wait_for_selector("[data-accion=elegir-resultado]", timeout=15000)
+            pg.wait_for_function("[...document.querySelectorAll('.webcard img')].every(i=>i.complete)", timeout=10000); foto("busqueda-web")
+            print(nombre, esq, "ok" if not errs else errs[:2], flush=True)
+            if errs: malos.append(f"{nombre}-{esq}: consola {errs[:2]}")
+            ctx.close()
+    br.close()
+cierra()
+print("DESBORDES/ERRORES:", malos or "ninguno"); sys.exit(1 if malos else 0)

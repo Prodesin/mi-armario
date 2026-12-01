@@ -2,7 +2,12 @@
 import { uid } from './util.js';
 
 export const KEY = 'mi-armario:v1';
-export const SCHEMA = 2; // 2: añade el probador (fotos de cuerpo, recortes, looks, medidas). La clave de localStorage sigue siendo v1: los datos antiguos se leen igual.
+export const SCHEMA = 3; // 2: probador (fotos de cuerpo, recortes, looks, medidas). 3: categorías, temporada, conjuntos, calendario, ajustes y fotos limpias. Migración ADITIVA: la clave de localStorage sigue siendo v1 y nada se borra ni se renombra.
+export const SECRETOS_KEY = 'mi-armario:secretos'; // clave de API propia (solo en este dispositivo; nunca se exporta)
+export const SERVIDOR_DEF = 'https://air-prodesin.tail7b1127.ts.net:8445';
+export const TEMPORADAS = ['primavera', 'verano', 'otoño', 'invierno'];
+export const OCASIONES = ['Trabajo', 'Diario', 'Cena', 'Fin de semana', 'Frío y lluvia'];
+export const CAPAS_CONJUNTO = ['arriba', 'abajo', 'abrigo', 'calzado', 'accesorio'];
 
 /* ---- Precarga (datos públicos del repo). Se aplican una vez; si se borran, no reaparecen (meta.sembrados). ---- */
 const PRECARGA = [
@@ -28,7 +33,7 @@ export const CAPAS = ['arriba', 'abajo', 'abrigo', 'calzado'];
 export function prendaVacia(o = {}) {
   return { id: uid(), plano: planoVacio(), referencia: false, tipo: '', marca: '', modelo: '', ref: '', talla: '', color: '', material: '', ubicacion: '', precio: null, fecha: '',
     tienda: '', notas: '', fotos: [], estado: 'uso', venta: { precio: null, estadoVinted: 'muy bueno', medidas: '', motivo: '', precioFinal: null, fecha: '' },
-    creado: Date.now(), ...o };
+    categoria: '', temporada: [], tono: '', estilo: '', limpia: '', fuente: '', creado: Date.now(), ...o };
 }
 export function deseoVacio(o = {}) {
   return { id: uid(), tipo: '', marca: '', modelo: '', talla: '', color: '', precio: null, enlace: '', tienda: '', notas: '', prioridad: 2, creado: Date.now(), ...o };
@@ -40,7 +45,10 @@ const iso = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v :
 export function limpiaPrenda(p) {
   const b = prendaVacia();
   const v = p.venta && typeof p.venta === 'object' ? p.venta : {};
-  return { id: str(p.id, 60) || b.id, tipo: str(p.tipo, 60), marca: str(p.marca, 80), modelo: str(p.modelo, 160), ref: str(p.ref, 60), talla: str(p.talla, 30),
+  const extra = {}; for (const k of Object.keys(p)) if (k !== '__proto__') extra[k] = p[k]; // nunca se pierden campos desconocidos (otras versiones)
+  return { ...extra, id: str(p.id, 60) || b.id, tipo: str(p.tipo, 60),
+    categoria: str(p.categoria, 60), temporada: Array.isArray(p.temporada) ? p.temporada.filter((x) => TEMPORADAS.includes(x)) : [], tono: /^#[0-9a-f]{6}$/i.test(p.tono || '') ? p.tono : '',
+    estilo: str(p.estilo, 80), limpia: ['', 'auto', 'manual', 'original'].includes(p.limpia) ? p.limpia : '', fuente: str(p.fuente, 600), marca: str(p.marca, 80), modelo: str(p.modelo, 160), ref: str(p.ref, 60), talla: str(p.talla, 30),
     color: str(p.color, 60), material: str(p.material, 80), ubicacion: str(p.ubicacion, 80), precio: num(p.precio), fecha: iso(p.fecha), tienda: str(p.tienda, 80),
     notas: str(p.notas, 2000), fotos: Array.isArray(p.fotos) ? p.fotos.filter((x) => typeof x === 'string').slice(0, 20) : [],
     estado: ['uso', 'venta', 'vendida'].includes(p.estado) ? p.estado : 'uso',
@@ -84,7 +92,36 @@ export function limpiaTalla(t) {
   return { id: str(t.id, 60) || uid(), nombre: str(t.nombre, 60), valor: str(t.valor, 30), nota: str(t.nota, 200), tipos: Array.isArray(t.tipos) ? t.tipos.map((x) => str(x, 40)).slice(0, 30) : [] };
 }
 
-export const estado = { schema: SCHEMA, prendas: [], deseos: [], tallas: TALLAS(), sembrados: [], probador: probadorVacio() };
+const fechaOk = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+export function limpiaConjunto(c) {
+  if (!c || typeof c !== 'object') return null;
+  const extra = {}; for (const k of Object.keys(c)) if (k !== '__proto__') extra[k] = c[k];
+  return { ...extra, id: str(c.id, 60) || uid(), nombre: str(c.nombre, 80) || 'Conjunto', ocasion: str(c.ocasion, 40),
+    prendas: (Array.isArray(c.prendas) ? c.prendas : []).filter((x) => typeof x === 'string').map((x) => str(x, 60)).slice(0, 12),
+    origen: ['reglas', 'ia', 'manual'].includes(c.origen) ? c.origen : 'manual', creado: Number.isFinite(c.creado) ? c.creado : Date.now() };
+}
+export function limpiaCalendario(c) {
+  const r = {}; if (!c || typeof c !== 'object') return r;
+  for (const [k, v] of Object.entries(c)) {
+    if (!fechaOk(k) || !v || typeof v !== 'object') continue;
+    r[k] = { conjunto: str(v.conjunto, 60), prendas: (Array.isArray(v.prendas) ? v.prendas : []).filter((x) => typeof x === 'string').map((x) => str(x, 60)).slice(0, 12) };
+  }
+  return r;
+}
+export const ajustesDef = () => ({ servidor: SERVIDOR_DEF, ia: { usar: false, proveedor: 'anthropic', modelos: {} }, ocasion: 'Diario' });
+export function limpiaAjustes(a) {
+  const r = ajustesDef(); if (!a || typeof a !== 'object') return r;
+  if (typeof a.servidor === 'string' && /^https?:\/\/[^\s]+$/i.test(a.servidor.trim())) r.servidor = a.servidor.trim().replace(/\/+$/, '');
+  if (a.ia && typeof a.ia === 'object') {
+    r.ia.usar = a.ia.usar === true; r.ia.proveedor = ['anthropic', 'gemini'].includes(a.ia.proveedor) ? a.ia.proveedor : 'anthropic';
+    if (a.ia.modelos && typeof a.ia.modelos === 'object') for (const k of ['anthropic', 'gemini']) if (typeof a.ia.modelos[k] === 'string') r.ia.modelos[k] = str(a.ia.modelos[k], 80);
+  }
+  if (OCASIONES.includes(a.ocasion)) r.ocasion = a.ocasion;
+  return r;
+}
+export const limpiaCategorias = (c) => [...new Set((Array.isArray(c) ? c : []).filter((x) => typeof x === 'string').map((x) => str(x, 40).trim()).filter(Boolean))].slice(0, 20);
+
+export const estado = { schema: SCHEMA, prendas: [], deseos: [], tallas: TALLAS(), sembrados: [], probador: probadorVacio(), conjuntos: [], calendario: {}, categorias: [], ajustes: ajustesDef() };
 export let guardadoOk = true;
 
 export function cargar() {
@@ -96,6 +133,10 @@ export function cargar() {
     estado.tallas = Array.isArray(raw.tallas) && raw.tallas.length ? raw.tallas.map(limpiaTalla) : TALLAS();
     estado.sembrados = Array.isArray(raw.sembrados) ? raw.sembrados.filter((x) => typeof x === 'string') : [];
     estado.probador = limpiaProbador(raw.probador);
+    estado.conjuntos = (Array.isArray(raw.conjuntos) ? raw.conjuntos : []).map(limpiaConjunto).filter(Boolean).slice(0, 1000);
+    estado.calendario = limpiaCalendario(raw.calendario);
+    estado.categorias = limpiaCategorias(raw.categorias);
+    estado.ajustes = limpiaAjustes(raw.ajustes);
   }
   for (const p of PRECARGA) {
     if (estado.sembrados.includes(p.id)) continue;
@@ -113,10 +154,10 @@ export function guardar() {
 let dbp;
 function abre() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const rq = indexedDB.open('mi-armario', 2);
+    const rq = indexedDB.open('mi-armario', 3);
     rq.onupgradeneeded = () => {
       const db = rq.result;
-      for (const n of ['fotos', 'minis', 'cuerpo', 'recortes']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: 'id' }); // v2: cuerpo (fotos tuyas) y recortes (PNG con transparencia)
+      for (const n of ['fotos', 'minis', 'cuerpo', 'recortes', 'limpias']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: 'id' }); // v2: cuerpo y recortes. v3: limpias (recorte de cada prenda + miniatura). Solo se AÑADEN almacenes.
     };
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => rej(rq.error);
@@ -228,4 +269,70 @@ export const guardaProbadorCrudo = (cuerpo, recortes) => tx(['cuerpo', 'recortes
 export async function reduceCuerpo(file) {
   const { img, u } = await cargaImagen(file);
   try { return await aJpeg(img, 1280, 0.85); } finally { URL.revokeObjectURL(u); }
+}
+
+
+/* ---- v3: fotos limpias («tipo tienda»): recorte PNG con transparencia de cada prenda + miniatura. El original sigue en 'fotos'. ---- */
+const urlsL = { mini: new Map(), full: new Map() };
+export async function guardaLimpia(id, full, mini) {
+  const [bf, bm] = await Promise.all([aBuf(full), aBuf(mini)]);
+  await tx(['limpias'], 'readwrite', (t) => { t.objectStore('limpias').put({ id, buf: bf, type: full.type || 'image/png', mbuf: bm, mtype: mini.type || 'image/png' }); });
+  for (const m of [urlsL.mini, urlsL.full]) { const u = m.get(id); if (u) URL.revokeObjectURL(u); m.delete(id); }
+  urlsL.mini.set(id, URL.createObjectURL(mini));
+}
+export async function borraLimpias(ids) {
+  if (!ids.length) return;
+  await tx(['limpias'], 'readwrite', (t) => { for (const id of ids) t.objectStore('limpias').delete(id); });
+  for (const id of ids) for (const m of [urlsL.mini, urlsL.full]) { const u = m.get(id); if (u) URL.revokeObjectURL(u); m.delete(id); }
+}
+export async function precargaLimpias() {
+  try {
+    const rows = await tx(['limpias'], 'readonly', (t) => req2p(t.objectStore('limpias').getAll()));
+    // Recortes que hizo la v2 en el probador (almacén 'recortes', no se toca): sirven de foto limpia si la prenda aún no tiene una v3.
+    const v2 = await tx(['recortes'], 'readonly', (t) => req2p(t.objectStore('recortes').getAll())).catch(() => []);
+    for (const r of v2) { const m = estado.probador.recortes[r.id]; const p = estado.prendas.find((x) => x.id === r.id); if (m && p && p.fotos.includes(m.foto) && !urlsL.mini.has(r.id)) urlsL.mini.set(r.id, URL.createObjectURL(new Blob([r.buf], { type: r.type }))); }
+    for (const r of rows) urlsL.mini.set(r.id, URL.createObjectURL(new Blob([r.mbuf], { type: r.mtype })));
+  } catch { /* sin IndexedDB */ }
+}
+/** Miniatura limpia de una prenda: la nueva (v3) o, si no hay, el recorte que hizo la v2 en el probador. */
+export const urlLimpiaMini = (id) => urlsL.mini.get(id) || null;
+export async function urlLimpia(id) {
+  if (urlsL.full.has(id)) return urlsL.full.get(id);
+  const r = await tx(['limpias'], 'readonly', (t) => req2p(t.objectStore('limpias').get(id)));
+  if (!r) { const v2 = await blobRecorte(id).catch(() => null); if (!v2 || !urlsL.mini.has(id)) return null; const u = URL.createObjectURL(v2); urlsL.full.set(id, u); return u; }
+  const u = URL.createObjectURL(new Blob([r.buf], { type: r.type })); urlsL.full.set(id, u); return u;
+}
+export async function blobLimpia(id) {
+  const r = await tx(['limpias'], 'readonly', (t) => req2p(t.objectStore('limpias').get(id)));
+  return r ? new Blob([r.buf], { type: r.type }) : null;
+}
+export const todasLimpias = () => tx(['limpias'], 'readonly', (t) => req2p(t.objectStore('limpias').getAll()));
+export const vaciaLimpias = async () => { await tx(['limpias'], 'readwrite', (t) => { t.objectStore('limpias').clear(); }); for (const m of [urlsL.mini, urlsL.full]) { for (const u of m.values()) URL.revokeObjectURL(u); m.clear(); } };
+export async function guardaLimpiasCrudas(rows) { // [{id, buf, type, mbuf, mtype}]
+  await tx(['limpias'], 'readwrite', (t) => { for (const r of rows) t.objectStore('limpias').put(r); });
+  for (const r of rows) for (const m of [urlsL.mini, urlsL.full]) { const u = m.get(r.id); if (u) URL.revokeObjectURL(u); m.delete(r.id); }
+  await precargaLimpias();
+}
+
+/* ---- Secretos: la clave de API vive SOLO aquí (localStorage de este dispositivo); no entra en copias ni se manda a ningún servidor propio. ---- */
+export function leeSecretos() { try { const j = JSON.parse(localStorage.getItem(SECRETOS_KEY) || 'null'); return j && typeof j === 'object' && j.claves && typeof j.claves === 'object' ? j : { claves: {} }; } catch { return { claves: {} }; } }
+export const claveIA = (prov) => String(leeSecretos().claves[prov] || '');
+export function poneClaveIA(prov, valor) { const s = leeSecretos(); if (valor) s.claves[prov] = String(valor).trim(); else delete s.claves[prov]; try { localStorage.setItem(SECRETOS_KEY, JSON.stringify(s)); } catch { /* lleno */ } }
+
+/* ---- Utilidades de calendario ---- */
+export const isoDe = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const deIso = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+/** Prendas de un día del calendario (las del conjunto asignado + las sueltas), solo ids que existen. */
+export function prendasDelDia(iso) {
+  const e = estado.calendario[iso]; if (!e) return [];
+  const c = e.conjunto ? estado.conjuntos.find((x) => x.id === e.conjunto) : null;
+  const ids = [...(c ? c.prendas : []), ...e.prendas];
+  const ok = new Set(estado.prendas.map((p) => p.id));
+  return [...new Set(ids)].filter((id) => ok.has(id));
+}
+/** Último día en que te pusiste la prenda (ISO) hasta hoy, o ''. */
+export function ultimoUso(id, hoy = isoDe(new Date())) {
+  let r = '';
+  for (const k of Object.keys(estado.calendario)) if (k <= hoy && k > r && prendasDelDia(k).includes(id)) r = k;
+  return r;
 }

@@ -1,7 +1,7 @@
 /* Service worker de «Mi armario».
  * Precache del app shell (ligero). La librería de recorte de /vendor/ se cachea en tiempo de ejecución en el primer uso.
  * App shell: precache + cache-first. Para publicar una versión nueva, sube CACHE_VERSION. */
-const CACHE_VERSION = 'mi-armario-v2';
+const CACHE_VERSION = 'mi-armario-v3';
 const PREFIX = 'mi-armario-';
 const SHELL = [
   './',
@@ -14,9 +14,19 @@ const SHELL = [
   './js/vinted.js',
   './js/backup.js',
   './js/iconos.js',
-  './js/medidas.js',
   './js/recorte.js',
-  './js/probador.js',
+  './js/colores.js',
+  './js/reglas.js',
+  './js/limpia.js',
+  './js/ia.js',
+  './js/web.js',
+  './js/buscaweb.js',
+  './js/armario.js',
+  './js/ficha.js',
+  './js/conjuntos.js',
+  './js/calendario.js',
+  './js/mas.js',
+  './js/ui.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
@@ -39,8 +49,15 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Privacidad: ninguna petición de recursos a otros orígenes (la app no habla con servidores externos).
-  if (url.origin !== self.location.origin) { if (req.mode !== 'navigate') event.respondWith(Response.error()); return; }
+  // Privacidad: ninguna petición de recursos a otros orígenes, salvo (1) tu servidor casero (búsqueda en la web, en la red de tu
+  // tailnet) y (2) los proveedores de IA si has puesto TU clave. Esas llamadas pasan directas a la red y NUNCA se cachean.
+  if (url.origin !== self.location.origin) {
+    if (req.mode === 'navigate') return;
+    const h = url.hostname;
+    if (h === 'api.anthropic.com' || h === 'generativelanguage.googleapis.com' || h.endsWith('.ts.net') || h === 'localhost' || h === '127.0.0.1') return;
+    event.respondWith(Response.error()); return;
+  }
+  if (url.pathname.includes('/api/')) return; // nunca se cachea nada de un API
   event.respondWith((async () => {
     const hit = await caches.match(req, { ignoreSearch: true });
     if (hit) return hit;

@@ -1,5 +1,5 @@
 /* Copia de seguridad: un único JSON con fecha; las fotos van dentro en base64. */
-import { estado, SCHEMA, limpiaPrenda, limpiaDeseo, limpiaTalla, limpiaProbador, probadorVacio, todasLasFotos, guardaFotosCrudas, vaciaFotos, guardar, todosProbador, guardaProbadorCrudo, vaciaProbador } from './db.js';
+import { estado, SCHEMA, limpiaPrenda, limpiaDeseo, limpiaTalla, limpiaProbador, probadorVacio, todasLasFotos, guardaFotosCrudas, vaciaFotos, guardar, todosProbador, guardaProbadorCrudo, vaciaProbador, limpiaConjunto, limpiaCalendario, limpiaCategorias, limpiaAjustes, todasLimpias, guardaLimpiasCrudas, vaciaLimpias } from './db.js';
 
 function aBase64(buf) {
   const u = new Uint8Array(buf); let s = '';
@@ -17,12 +17,14 @@ export async function exportar() {
   const { fotos, minis } = await todasLasFotos();
   const mm = new Map(minis.map((m) => [m.id, m]));
   const usadas = new Set(estado.prendas.flatMap((p) => p.fotos));
-  const pb = await todosProbador();
+  const pb = await todosProbador(); const limpias = await todasLimpias();
   const idsP = new Set(estado.prendas.map((p) => p.id)), idsC = new Set(estado.probador.fotos.map((f) => f.id));
   const crudo = (r) => ({ id: r.id, tipo: r.type, datos: aBase64(r.buf) });
   const out = {
     app: 'mi-armario', schema: SCHEMA, exportado: new Date().toISOString(),
-    datos: { prendas: estado.prendas, deseos: estado.deseos, tallas: estado.tallas, sembrados: estado.sembrados, probador: estado.probador },
+    datos: { prendas: estado.prendas, deseos: estado.deseos, tallas: estado.tallas, sembrados: estado.sembrados, probador: estado.probador,
+      conjuntos: estado.conjuntos, calendario: estado.calendario, categorias: estado.categorias, ajustes: estado.ajustes }, // la clave de API NUNCA va en la copia
+    limpias: limpias.filter((r) => idsP.has(r.id)).map((r) => ({ id: r.id, tipo: r.type, datos: aBase64(r.buf), mini: { tipo: r.mtype, datos: aBase64(r.mbuf) } })),
     cuerpo: pb.cuerpo.filter((r) => idsC.has(r.id)).map(crudo), recortes: pb.recortes.filter((r) => idsP.has(r.id)).map(crudo),
     fotos: fotos.filter((f) => usadas.has(f.id)).map((f) => ({ id: f.id, tipo: f.type, datos: aBase64(f.buf), mini: mm.get(f.id) ? { tipo: mm.get(f.id).type, datos: aBase64(mm.get(f.id).buf) } : null })),
   };
@@ -39,7 +41,10 @@ export function analizar(texto) {
   if (!Array.isArray(d.prendas) || d.prendas.length > 5000 || !d.prendas.every(isObj)) throw new Error('Las prendas de la copia no son válidas; no se ha importado nada.');
   if (d.deseos != null && (!Array.isArray(d.deseos) || !d.deseos.every(isObj))) throw new Error('La lista «Quiero» de la copia no es válida; no se ha importado nada.');
   if (j.fotos != null && (!Array.isArray(j.fotos) || !j.fotos.every((f) => isObj(f) && typeof f.id === 'string' && typeof f.datos === 'string'))) throw new Error('Las fotos de la copia no son válidas; no se ha importado nada.');
+  if (j.limpias != null && (!Array.isArray(j.limpias) || !j.limpias.every((f) => isObj(f) && typeof f.id === 'string' && typeof f.datos === 'string' && isObj(f.mini) && typeof f.mini.datos === 'string'))) throw new Error('Las fotos limpias de la copia no son válidas; no se ha importado nada.');
   for (const k of ['cuerpo', 'recortes']) if (j[k] != null && (!Array.isArray(j[k]) || !j[k].every((f) => isObj(f) && typeof f.id === 'string' && typeof f.datos === 'string'))) throw new Error('Los datos del probador de la copia no son válidos; no se ha importado nada.');
+  for (const k of ['conjuntos']) if (d[k] != null && (!Array.isArray(d[k]) || !d[k].every(isObj))) throw new Error('Los conjuntos de la copia no son válidos; no se ha importado nada.');
+  if (d.calendario != null && !isObj(d.calendario)) throw new Error('El calendario de la copia no es válido; no se ha importado nada.');
   if (d.probador != null && !isObj(d.probador)) throw new Error('Los datos del probador de la copia no son válidos; no se ha importado nada.');
   const prendas = d.prendas.map(limpiaPrenda);
   const ids = new Set((j.fotos || []).map((f) => f.id));
@@ -49,17 +54,24 @@ export function analizar(texto) {
     sembrados: Array.isArray(d.sembrados) ? d.sembrados.filter((x) => typeof x === 'string') : [], fotos: j.fotos || [], fecha: typeof j.exportado === 'string' ? j.exportado : '',
     // Copias antiguas (esquema 1) no traen probador: queda vacío / con las medidas vacías.
     probador: d.probador ? limpiaProbador(d.probador) : null, cuerpo: j.cuerpo || [], recortes: j.recortes || [],
+    // Copias v1/v2 no traen nada de esto: quedan vacíos (y al fusionar no se toca lo que ya hay).
+    conjuntos: (d.conjuntos || []).map(limpiaConjunto).filter(Boolean), calendario: limpiaCalendario(d.calendario), categorias: limpiaCategorias(d.categorias),
+    ajustes: d.ajustes ? limpiaAjustes(d.ajustes) : null, limpias: j.limpias || [],
   };
 }
 
 /** modo: 'reemplazar' | 'fusionar'. Devuelve el resumen de lo aplicado. */
 const cru = (f) => ({ id: f.id, buf: deBase64(f.datos), type: f.tipo || 'image/png' });
+const cruL = (f) => ({ id: f.id, buf: deBase64(f.datos), type: f.tipo || 'image/png', mbuf: deBase64(f.mini.datos), mtype: f.mini.tipo || 'image/png' });
 export async function aplicar(c, modo) {
+  const idsPl = new Set(c.prendas.map((p) => p.id));
   const filas = c.fotos.map((f) => ({ id: f.id, buf: deBase64(f.datos), type: f.tipo || 'image/jpeg', mini: f.mini ? { buf: deBase64(f.mini.datos), type: f.mini.tipo || 'image/jpeg' } : { buf: deBase64(f.datos), type: f.tipo || 'image/jpeg' } }));
   if (modo === 'reemplazar') {
     await vaciaFotos(); await guardaFotosCrudas(filas);
     estado.prendas = c.prendas; estado.deseos = c.deseos; if (c.tallas) estado.tallas = c.tallas; estado.sembrados = c.sembrados;
-    await vaciaProbador();
+    await vaciaProbador(); await vaciaLimpias();
+    estado.conjuntos = c.conjuntos; estado.calendario = c.calendario; estado.categorias = c.categorias; if (c.ajustes) estado.ajustes = { ...c.ajustes, servidor: estado.ajustes.servidor || c.ajustes.servidor };
+    await guardaLimpiasCrudas(c.limpias.filter((r) => idsPl.has(r.id)).map(cruL));
     const pb = c.probador || probadorVacio();
     const cuerpo = c.cuerpo.filter((f) => pb.fotos.some((x) => x.id === f.id)), idsP = new Set(c.prendas.map((p) => p.id));
     pb.recortes = Object.fromEntries(Object.entries(pb.recortes).filter(([k]) => idsP.has(k) && c.recortes.some((r) => r.id === k)));
@@ -72,6 +84,12 @@ export async function aplicar(c, modo) {
     await guardaFotosCrudas(filas.filter((f) => ocupadas.has(f.id)));
     estado.prendas.push(...nuevas); estado.deseos.push(...c.deseos.filter((p) => !idsD.has(p.id)));
     estado.sembrados = [...new Set([...estado.sembrados, ...c.sembrados])];
+    // v3: conjuntos y calendario por id/fecha (lo que ya hay no se toca), categorías, fotos limpias de las prendas nuevas.
+    const idsCj = new Set(estado.conjuntos.map((x) => x.id));
+    estado.conjuntos.push(...c.conjuntos.filter((x) => !idsCj.has(x.id)));
+    for (const [k, v] of Object.entries(c.calendario)) if (!estado.calendario[k]) estado.calendario[k] = v;
+    estado.categorias = [...new Set([...estado.categorias, ...c.categorias])];
+    await guardaLimpiasCrudas(c.limpias.filter((r) => ocupadasP.has(r.id)).map(cruL));
     // Probador: añade lo que falte (fotos, looks, comprobaciones por id; recortes de prendas nuevas). Tus medidas no se tocan.
     const pb = c.probador;
     if (pb) {

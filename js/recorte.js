@@ -5,7 +5,7 @@
 import { h, toast } from './util.js';
 import { ICO } from './iconos.js';
 
-const LADO = 1024; // lado máximo de trabajo (px)
+const LADO = 1280; // lado máximo de trabajo (px)
 const BASE = new URL('../vendor/mediapipe/', import.meta.url).href;
 
 /* ---- Segmentador (perezoso y reutilizado) ---- */
@@ -91,7 +91,8 @@ export function editaRecorte({ fotoBlob, previo, titulo }) {
     if (previo && previo.blob && previo.meta) { // retocar: el alfa anterior vuelve a su sitio
       try {
         const pi = await carga(previo.blob); const m = previo.meta; const c = document.createElement('canvas'); c.width = W; c.height = H;
-        const x = c.getContext('2d'); x.drawImage(pi, m.bx, m.by, m.bw, m.bh); const d = x.getImageData(0, 0, W, H).data;
+        const sx = W / (m.W || W), sy = H / (m.H || H); // los recortes de la v2 se hicieron a 1024 px de lado
+        const x = c.getContext('2d'); x.drawImage(pi, m.bx * sx, m.by * sy, m.bw * sx, m.bh * sy); const d = x.getImageData(0, 0, W, H).data;
         for (let i = 0; i < alfa.length; i++) alfa[i] = d[i * 4 + 3];
       } catch { /* empieza de cero */ }
     }

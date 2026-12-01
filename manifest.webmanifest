@@ -1,7 +1,7 @@
 {
   "name": "Mi armario",
   "short_name": "Armario",
-  "description": "Catálogo de tu ropa: qué tienes, dónde está, no comprar repetido y vender en Vinted.",
+  "description": "Tu armario digital: fotos limpias de tu ropa y conjuntos con lo que ya tienes.",
   "lang": "es-ES",
   "dir": "ltr",
   "start_url": "./index.html",
