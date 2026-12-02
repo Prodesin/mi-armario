@@ -16,7 +16,7 @@ async function pide(ruta, ms) {
 export async function disponible() { try { const r = await pide('/api/estado', 4000); return r.ok; } catch { return false; } }
 
 export async function busca(q) {
-  const r = await pide('/api/mi-armario/buscar?q=' + encodeURIComponent(q), 25000);
+  const r = await pide('/api/mi-armario/buscar?q=' + encodeURIComponent(q), 45000);
   let j = null; try { j = await r.json(); } catch { /* sin cuerpo */ }
   if (!r.ok) throw new ErrorWeb((j && j.error) || 'No he podido buscar ahora.');
   return j;

@@ -40,7 +40,16 @@ export function nuevaDesdeWeb(res, proc) {
   const nombre = res.nombre || res.titulo || '';
   const base = { marca: res.marca || '', modelo: nombre, ref: res.referencia || '', material: res.material || '', precio: res.precio, tienda: res.tienda || '', fuente: res.url || '',
     color: '', fecha: '' };
+  if (!proc) return abreSinFoto(base, res);   // ficha «Sin verificar» sin foto: la foto la añade Jorge
   return abreConResultado(proc, base, res);
+}
+function abreSinFoto(base, web) {
+  const d = prendaVacia({ ...base, fotos: [] });
+  const inf = infiereTipo([d.tipo, d.marca, d.modelo, web && web.titulo, d.material].join(' '));
+  if (inf) { d.tipo = d.tipo || inf.tipo; d.categoria = inf.categoria; }
+  d.temporada = infiereTemporada([d.tipo, d.modelo, d.material, web && web.titulo].join(' '));
+  if (web && web.color) d.color = web.color;
+  return abrePrenda(d, { nuevo: true, pend: { nuevas: new Map(), recorte: undefined }, sucia: true, auto: true, web });
 }
 function abreConResultado(r, base, web) {
   const id = idFoto(); const d = prendaVacia({ ...base, fotos: [id] });

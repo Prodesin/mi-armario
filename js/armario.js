@@ -20,7 +20,7 @@ export function menuAnadir() {
   const input = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-hidden': 'true', 'data-accion': 'foto-input' });
   input.addEventListener('change', () => { const f = input.files[0]; input.value = ''; dlg.close(); if (f) nuevaDesdeFoto(f); });
   const foto = h('label', { class: 'sheet__op', 'data-accion': 'anadir-foto' }, $svg('camara'), h('span', null, h('b', null, 'Foto'), h('small', null, 'Cámara o fototeca')), input);
-  const web = h('button', { type: 'button', class: 'sheet__op', 'data-accion': 'anadir-web', onClick: () => { dlg.close(); abreBusquedaWeb({ alElegir: (r, proc) => nuevaDesdeWeb(r, proc) }); } }, $svg('web'), h('span', null, h('b', null, 'Buscar por nombre'), h('small', null, 'En la web')));
+  const web = h('button', { type: 'button', class: 'sheet__op', 'data-accion': 'anadir-web', onClick: () => { dlg.close(); abreBusquedaWeb({ alElegir: (r, proc) => nuevaDesdeWeb(r, proc), alFoto: (f, base) => nuevaDesdeFoto(f, base) }); } }, $svg('web'), h('span', null, h('b', null, 'Buscar por nombre'), h('small', null, 'En la web')));
   dlg.append(h('h2', null, 'Añadir prenda'), foto, web, h('button', { type: 'button', class: 'btn btn--block', onClick: () => dlg.close() }, 'Cancelar'));
   dlg.addEventListener('close', () => dlg.remove()); dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   document.body.append(dlg); dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', '');

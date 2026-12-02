@@ -27,9 +27,10 @@ Layout para el iPhone Duo (exterior 466×678 / 678×466 e interior 951×669 / 66
 
 ## Buscar una prenda por nombre (servidor casero)
 
-Escribes, por ejemplo, «Carhartt WIP Newel Pant Corduroy Raven» y la app muestra varios resultados (foto, marca, nombre, referencia, color, material, precio si aparece y tienda). Al elegir uno se descarga la foto, se le quita el fondo (las fotos de tienda suelen ir sobre blanco) y se rellena la ficha para que la revises antes de guardar. «¿Ya tengo algo así?» está en la propia búsqueda.
+Escribes, por ejemplo, «jersey cashemire hombre Uniqlo» (con o sin erratas) y la app muestra **tarjetas con la foto real del producto**, título, marca, color, precio y el chip **Web oficial** cuando viene de la web de la marca. Si el servidor corrige la consulta, una línea dice «Buscando: jersey cachemira hombre uniqlo». Al tocar una tarjeta se elige: si tiene varias fotos o colores puedes **cambiar la foto antes de guardar**; después se descarga, se limpia el fondo y se abre la ficha rellena (nombre, marca, color, material, precio, referencia, foto limpia). Mientras busca se ve «Buscando…» con un indicador.
 
-- La búsqueda **no se hace desde el navegador**: pasa por el servidor casero de Jorge (`mis-apps`, `GET /api/mi-armario/buscar` y `/imagen`), que usa fuentes sin clave (DuckDuckGo y Bing), lee los datos de producto de las páginas (JSON-LD y OpenGraph) y sirve la imagen con protección SSRF. Detalles en el README de `mis-apps`.
+- **Sin resultados**: «No he encontrado «X». Prueba con marca y modelo.», la sugerencia con la consulta corregida, **Añadir con foto** y **Buscar en la web de &lt;marca&gt;** (enlace externo). «¿Ya tengo algo así?» sigue disponible.
+- La búsqueda **no se hace desde el navegador**: pasa por el servidor casero de Jorge (`mis-apps`, `GET /api/mi-armario/buscar` y `/imagen`), que normaliza la consulta, prioriza la web oficial de la marca (adaptador propio para Uniqlo), completa con buscadores sin clave, lee los datos de producto de las páginas y descarta lo que no es lo pedido. Detalles en el README de `mis-apps`.
 - **Qué se envía**: solo el texto que escribes, a tu servidor (que lo usa para buscar). Ni prendas, ni fotos, ni claves.
 - La URL del servidor se cambia en **Más → Búsqueda en la web** (por defecto `https://air-prodesin.tail7b1127.ts.net:8445`, solo accesible dentro de tu tailnet). Fuera de casa sin Tailscale sale «Conecta Tailscale para buscar en la web» y se puede seguir añadiendo con foto: la búsqueda nunca bloquea la app.
 - Las dos prendas precargadas (Carhartt Newel Pant, Patagonia Retro-X) no llevan foto en el repositorio (derechos): su ficha ofrece **Buscar foto**.
@@ -81,6 +82,7 @@ js/vinted.js, js/backup.js, js/util.js, js/iconos.js
 vendor/mediapipe/  Librería y modelo locales (Apache-2.0)
 tools/prueba.py    Pruebas (migración desde la v2, alta con foto, filtros, conjuntos, calendario, búsqueda web local, IA simulada, copias, 6 tamaños × claro/oscuro)
 tools/capturas.py  Capturas v3 en 6 tamaños, claro/oscuro, todas las pantallas
+tools/capturas_busqueda.py  Capturas v3.2 de la búsqueda (Uniqlo, color/foto, «Sin verificar», web bloqueada, vacío) en oscuro, 390×844 y 951×669
 tools/comun.py     Servidores de prueba (estático y mis-apps con fuentes simuladas) e imágenes PIL
 ```
 
@@ -96,4 +98,4 @@ python3 -m http.server 8781                            # servir en local: http:/
 
 Las pruebas usan perfiles temporales y un servidor mis-apps local (`/workspace/mis-apps`) con fuentes simuladas; no tocan la red ni los datos reales.
 
-Publicación: GitHub Pages (rama `main`, raíz). **Al publicar, sube `CACHE_VERSION` en `sw.js`** (ahora `mi-armario-v3`) para que los móviles actualicen la caché, y si añades ficheros JS, inclúyelos en la lista `SHELL`. Para que la búsqueda funcione, el servidor de `mis-apps` tiene que estar al día (rutas `/api/mi-armario/*`) y publicado en el tailnet.
+Publicación: GitHub Pages (rama `main`, raíz). **Al publicar, sube `CACHE_VERSION` en `sw.js`** (ahora `mi-armario-v3-2`) para que los móviles actualicen la caché, y si añades ficheros JS, inclúyelos en la lista `SHELL`. Para que la búsqueda funcione, el servidor de `mis-apps` tiene que estar al día (rutas `/api/mi-armario/*`) y publicado en el tailnet.

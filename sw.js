@@ -1,7 +1,7 @@
 /* Service worker de «Mi armario».
  * Precache del app shell (ligero). La librería de recorte de /vendor/ se cachea en tiempo de ejecución en el primer uso.
  * App shell: precache + cache-first. Para publicar una versión nueva, sube CACHE_VERSION. */
-const CACHE_VERSION = 'mi-armario-v3';
+const CACHE_VERSION = 'mi-armario-v3-2';
 const PREFIX = 'mi-armario-';
 const SHELL = [
   './',
